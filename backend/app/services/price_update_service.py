@@ -7,6 +7,7 @@ import math
 import time
 from dataclasses import dataclass, field
 from typing import Optional
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 import yfinance as yf
@@ -19,6 +20,11 @@ from backend.app.models import Company, Price
 
 # How far a stored close may differ from Yahoo's close for the same date.
 PRICE_TOLERANCE = 0.005
+# Each refresh re-checks this many calendar days before the last stored one, so a
+# split that Yahoo lists or applies a few days late is still noticed.
+OVERLAP_DAYS = 14
+# No new price for longer than this (weekends and holidays are shorter) means stale.
+STALE_AFTER_DAYS = 7
 # A replacement download must contain at least this share of the dates already stored.
 MIN_COVERAGE = 0.99
 # A step larger than this between stored and downloaded prices is reported as a break.
@@ -35,7 +41,7 @@ class PriceUpdateResult:
     stopped_early: bool
     errors: list[dict]
     replaced: list[str] = field(default_factory=list)   # history re-downloaded
-    stale: list[str] = field(default_factory=list)      # no Yahoo price for the last stored day
+    stale: list[str] = field(default_factory=list)      # Yahoo has no recent prices
     rejected: list[dict] = field(default_factory=list)  # replacement failed a safety check
 
 
@@ -47,6 +53,12 @@ class ReplaceResult:
     rows: int = 0
     dropped: int = 0                # stored dates Yahoo does not have
     breaks: tuple = ()              # (date, size) where the stored history was inconsistent
+
+
+def last_complete_day() -> dt.date:
+    """Latest date whose US session is over; today's price is not a close until then."""
+    now = dt.datetime.now(ZoneInfo("America/New_York"))
+    return now.date() if now.hour >= 17 else now.date() - dt.timedelta(days=1)
 
 
 def fetch_history(symbol: str, start_date: dt.date, end_date: dt.date) -> pd.DataFrame:
@@ -72,11 +84,16 @@ def fetch_history(symbol: str, start_date: dt.date, end_date: dt.date) -> pd.Dat
         "split": hist["Stock Splits"].fillna(0).to_numpy() if "Stock Splits" in hist else 0.0,
     })
     df = df[(df["close"] > 0) & (df["date"] >= start_date) & (df["date"] <= end_date)]
-    return df.sort_values("date").reset_index(drop=True)
+    # Yahoo can list the latest day twice
+    return df.sort_values("date").drop_duplicates("date", keep="last").reset_index(drop=True)
 
 
-def stored_history(symbol: str) -> dict[dt.date, float]:
-    rows = db.session.query(Price.date, Price.close).filter(Price.symbol == symbol).all()
+def stored_history(symbol: str, since: dt.date = dt.date.min) -> dict[dt.date, float]:
+    rows = (
+        db.session.query(Price.date, Price.close)
+        .filter(Price.symbol == symbol, Price.date >= since)
+        .all()
+    )
     return {d: float(c) for d, c in rows}
 
 
@@ -87,23 +104,40 @@ def price_rows(symbol: str, df: pd.DataFrame) -> list[Price]:
     ]
 
 
-def _split_not_applied(fresh: pd.DataFrame, splits: list[tuple[dt.date, float]]) -> Optional[dt.date]:
+def _split_not_applied(fresh: pd.DataFrame) -> Optional[dt.date]:
     """
     Returns the date of a listed split that the downloaded prices still show as a jump.
-    Factors under 1.25 are skipped: they cannot be told apart from a normal daily move.
+    Factors under 1.5 are skipped: they are too close to a possible real daily move.
     """
-    for split_date, factor in splits:
-        if abs(math.log(factor)) < math.log(1.25):
+    for i in range(1, len(fresh)):
+        factor = float(fresh["split"].iloc[i])
+        if factor <= 0 or abs(math.log(factor)) < math.log(1.5):
             continue
-        before = fresh[fresh["date"] < split_date]
-        after = fresh[fresh["date"] >= split_date]
-        if before.empty or after.empty:
-            continue
-        move = math.log(after["close"].iloc[0] / before["close"].iloc[-1])
+        move = math.log(fresh["close"].iloc[i] / fresh["close"].iloc[i - 1])
         # Closer to the unadjusted jump (1 / factor) than to no jump at all
         if abs(move + math.log(factor)) < abs(move):
-            return split_date
+            return fresh["date"].iloc[i]
     return None
+
+
+def download_problem(stored: dict[dt.date, float], fresh: pd.DataFrame) -> str:
+    """Why a download must not replace the stored history; empty when it is safe."""
+    if not stored:
+        return "nothing stored"
+    if fresh.empty:
+        return "Yahoo returned no data"
+
+    fresh_dates = set(fresh["date"])
+    coverage = len(fresh_dates & stored.keys()) / len(stored)
+    if coverage < MIN_COVERAGE:
+        return f"download covers only {coverage:.1%} of stored dates"
+    if max(fresh_dates) < max(stored):
+        return "download ends before the stored history does"
+
+    unapplied = _split_not_applied(fresh)
+    if unapplied:
+        return f"split of {unapplied} not yet applied by Yahoo"
+    return ""
 
 
 def _find_breaks(stored: dict[dt.date, float], fresh: pd.DataFrame) -> tuple:
@@ -116,12 +150,7 @@ def _find_breaks(stored: dict[dt.date, float], fresh: pd.DataFrame) -> tuple:
     )
 
 
-def replace_history(
-    symbol: str,
-    *,
-    splits: Optional[list[tuple[dt.date, float]]] = None,
-    write: bool = True,
-) -> ReplaceResult:
+def replace_history(symbol: str, *, write: bool = True) -> ReplaceResult:
     """
     Re-downloads a symbol's whole stored range and swaps it in, only if it passes
     the safety checks. Nothing is changed when a check fails or when write=False.
@@ -130,26 +159,16 @@ def replace_history(
     if not stored:
         return ReplaceResult(symbol, False, "nothing stored")
 
-    fresh = fetch_history(symbol, min(stored), dt.date.today())
-    if fresh.empty:
-        return ReplaceResult(symbol, False, "Yahoo returned no data")
-
-    fresh_dates = set(fresh["date"])
-    coverage = len(fresh_dates & stored.keys()) / len(stored)
-    if coverage < MIN_COVERAGE:
-        return ReplaceResult(symbol, False, f"download covers only {coverage:.1%} of stored dates")
-    if max(fresh_dates) < max(stored):
-        return ReplaceResult(symbol, False, "download ends before the stored history does")
-
-    unapplied = _split_not_applied(fresh, splits or [])
-    if unapplied:
-        return ReplaceResult(symbol, False, f"split of {unapplied} not yet applied by Yahoo")
+    fresh = fetch_history(symbol, min(stored), last_complete_day())
+    problem = download_problem(stored, fresh)
+    if problem:
+        return ReplaceResult(symbol, False, problem)
 
     result = ReplaceResult(
         symbol,
         True,
         rows=len(fresh),
-        dropped=len(stored.keys() - fresh_dates),
+        dropped=len(stored.keys() - set(fresh["date"])),
         breaks=_find_breaks(stored, fresh),
     )
 
@@ -174,16 +193,16 @@ def update_prices(
     verbose: bool = True,
 ) -> PriceUpdateResult:
     """
-    Updates DB prices from the last known date per symbol up to today.
+    Updates DB prices from the last known date per symbol up to the last finished session.
 
     - If symbols is None: uses Company.symbol from DB.
-    - Downloads from the last stored date (inclusive) and compares that day's close
-      with the stored one before adding anything.
-    - If they differ, or Yahoo lists a split in the new days, the symbol's whole
+    - Downloads from OVERLAP_DAYS before the last stored date and compares those closes
+      with the stored ones before adding anything.
+    - If any differ, or Yahoo lists a split in the new days, the symbol's whole
       history is re-downloaded and replaced (see replace_history for the checks).
     - Prices come from Yahoo Finance via yfinance.
     """
-    today = dt.date.today()
+    end_date = last_complete_day()
 
     if symbols is None:
         symbols = [c.symbol for c in Company.query.with_entities(Company.symbol).all()]
@@ -197,19 +216,13 @@ def update_prices(
     if not symbols:
         raise ValueError("No symbols to update")
 
-    # Get last date and its close per symbol in one query
-    latest = (
-        db.session.query(Price.symbol, db.func.max(Price.date).label("date"))
+    # Get last date per symbol in one query
+    last_map: dict[str, dt.date] = dict(
+        db.session.query(Price.symbol, db.func.max(Price.date))
         .filter(Price.symbol.in_(symbols))
         .group_by(Price.symbol)
-        .subquery()
-    )
-    last_map: dict[str, tuple[dt.date, float]] = {
-        sym: (date, float(close))
-        for sym, date, close in db.session.query(Price.symbol, Price.date, Price.close)
-        .join(latest, (Price.symbol == latest.c.symbol) & (Price.date == latest.c.date))
         .all()
-    }
+    )
 
     inserted_total = 0
     updated_syms = 0
@@ -222,36 +235,37 @@ def update_prices(
     rejected: list[dict] = []
 
     for idx, sym in enumerate(symbols, start=1):
-        last = last_map.get(sym)
-        if last is None:
+        last_date = last_map.get(sym)
+        if last_date is None:
             # symbol exists but no prices yet: start far enough back (you can choose)
-            start_date = today - dt.timedelta(days=365 * 2)
+            start_date = end_date - dt.timedelta(days=365 * 2)
         else:
-            start_date = last[0]
+            start_date = last_date - dt.timedelta(days=OVERLAP_DAYS)
 
         if verbose:
-            print(f"[{idx}/{len(symbols)}] {sym}: fetching {start_date} -> {today} ...", flush=True)
+            print(f"[{idx}/{len(symbols)}] {sym}: checking {start_date} -> {end_date} ...", flush=True)
 
         try:
-            df = fetch_history(sym, start_date, today)
+            df = fetch_history(sym, start_date, end_date)
 
-            if last is not None:
-                last_date, last_close = last
-                same_day = df[df["date"] == last_date]
+            if last_date is not None:
+                stored = stored_history(sym, since=start_date)
+                overlap = [(stored[d], c) for d, c in zip(df["date"], df["close"]) if d in stored]
+                df = df[df["date"] > last_date]
+                days_behind = (end_date - last_date).days
 
-                if same_day.empty:
+                if not overlap or (df.empty and days_behind > STALE_AFTER_DAYS):
                     # Delisted, renamed or a failed request: leave the data alone
                     stale.append(sym)
                     if verbose:
-                        print(f"    {sym}: STALE, Yahoo has no price for {last_date}.")
+                        print(f"    {sym}: STALE, no recent Yahoo prices (last stored {last_date}).")
                     continue
 
-                df = df[df["date"] > last_date]
-                yahoo_close = float(same_day["close"].iloc[0])
-                splits = [(d, float(f)) for d, f in zip(df["date"], df["split"]) if f not in (0, 1)]
+                history_changed = any(abs(ours / yahoo - 1) > PRICE_TOLERANCE for ours, yahoo in overlap)
+                new_split = (~df["split"].isin([0, 1])).any()
 
-                if abs(last_close / yahoo_close - 1) > PRICE_TOLERANCE or splits:
-                    result = replace_history(sym, splits=splits)
+                if history_changed or new_split:
+                    result = replace_history(sym)
                     if result.ok:
                         replaced.append(sym)
                         inserted_total += result.rows

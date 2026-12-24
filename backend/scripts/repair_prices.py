@@ -24,8 +24,9 @@ from backend.app import create_app
 from backend.app.db import db
 from backend.app.models import Company, Price
 from backend.app.services.price_update_service import (
-    MIN_COVERAGE,
+    download_problem,
     fetch_history,
+    last_complete_day,
     price_rows,
     replace_history,
     stored_history,
@@ -48,7 +49,7 @@ def backup_database(backup_dir: Path) -> Path:
     if target_path.exists():
         raise SystemExit(f"Backup already exists, not overwriting: {target_path}")
 
-    source = sqlite3.connect(source_path)
+    source = sqlite3.connect(f"{source_path.as_uri()}?mode=ro", uri=True)
     target = sqlite3.connect(target_path)
     try:
         source.backup(target)
@@ -70,14 +71,12 @@ def rename_symbol(old: str, new: str, new_name: str | None, *, write: bool) -> s
         return "skipped, new ticker already in database"
 
     stored = stored_history(old)
-    if not stored:
-        return "skipped, nothing stored"
-    fresh = fetch_history(new, min(stored), dt.date.today())
+    fresh = fetch_history(new, min(stored, default=last_complete_day()), last_complete_day())
+    problem = download_problem(stored, fresh)
+    if problem:
+        return f"skipped, {problem}"
     closes = dict(zip(fresh["date"], fresh["close"]))
 
-    coverage = len(closes.keys() & stored.keys()) / len(stored)
-    if coverage < MIN_COVERAGE:
-        return f"skipped, new ticker covers only {coverage:.1%} of stored dates"
     # Same company? Recent stored prices must match the new ticker's.
     recent = [d for d in sorted(stored) if d in closes][-60:]
     typical = statistics.median(stored[d] / closes[d] for d in recent)
