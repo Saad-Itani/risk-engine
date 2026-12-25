@@ -23,7 +23,7 @@ class ComponentVaR:
     position_value: float
     weight: float  # Position weight in portfolio
     component_var_dollars: float  # Contribution to total portfolio VaR
-    marginal_var_dollars: float  # Impact per 1% weight increase
+    marginal_var_dollars: float  # Approx. VaR change if 1% of portfolio value is added to this position
     percentage_contribution: float  # ComponentVaR / Total VaR
 
 
@@ -151,12 +151,15 @@ class RiskAnalyzer:
         es_result = None
         if include_es:
             try:
-                es_result = analysis_engine.es(
+                # return_internals=True makes ES use today's position weights, like the VaR above.
+                # Without it, ES is built from past portfolio values, which carry past weights.
+                es_result, _ = analysis_engine.es(
                     holdings=holdings,
                     method="parametric",
                     confidence=confidence,
                     horizon_days=horizon_days,
                     pnl_model=pnl_model,
+                    return_internals=True,
                 )
             except Exception as e:
                 print(f"ES calculation failed: {e}")
@@ -305,9 +308,10 @@ class RiskAnalyzer:
         # This ensures exact sum: Σ ComponentVaR_dollars[i] = VaR_dollars
         component_var_dollars = percentage_contributions * var_dollars
 
-        # Marginal VaR in dollars (also scaled proportionally)
+        # Marginal VaR in dollars (also scaled proportionally).
+        # The derivative is per 100% of weight, so x 0.01 gives the effect of a 1% increase.
         marginal_var_percentage = marginal_var_log / var_log
-        marginal_var_dollars = marginal_var_percentage * var_dollars
+        marginal_var_dollars = marginal_var_percentage * var_dollars * 0.01
 
         # Create ComponentVaR objects
         components = []
@@ -357,7 +361,7 @@ class RiskAnalyzer:
 
             # Simple proportional allocation
             component_var = weight * var_dollars
-            marginal_var = var_dollars  # Approximation
+            marginal_var = var_dollars * 0.01  # Approximation, per 1% weight increase
 
             components.append(ComponentVaR(
                 symbol=symbol,

@@ -59,7 +59,7 @@ def analyze_risk():
                     "position_value": 15000.0,
                     "weight": 0.30,
                     "component_var_dollars": 450.0,
-                    "marginal_var_dollars": 1500.0,
+                    "marginal_var_dollars": 15.0,
                     "percentage_contribution": 0.45
                 },
                 ...

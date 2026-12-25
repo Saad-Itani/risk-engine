@@ -147,7 +147,7 @@ Then one sentence on the single biggest risk driver — explain *why* it matters
                     f"- {c['symbol']}: value=${float(c['position_value']):,.2f}, "
                     f"weight={float(c['weight'])*100:.1f}%, "
                     f"VaR_contribution={float(c['percentage_contribution'])*100:.1f}%, "
-                    f"marginal_VaR=${float(c.get('marginal_var_dollars', 0) or 0):,.2f}"
+                    f"marginal_VaR_per_1pct_weight=${float(c.get('marginal_var_dollars', 0) or 0):,.2f}"
                 )
 
         if backtest:
