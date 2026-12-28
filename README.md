@@ -365,6 +365,9 @@ python -m backend.scripts.load_companies
 # Backfill 5 years of history from Stooq (up to 250 tickers per run - run it again to continue)
 python -m backend.scripts.backfill_prices
 
+# Add current S&P 500 and Nasdaq-100 members that are missing, with their history, and mark who is in which index
+python -m backend.scripts.refresh_index --write
+
 # Create your .env from the template (optional — needed only for AI features)
 cp backend/.env.example backend/.env   # then edit backend/.env and set OPENAI_API_KEY (and optionally OPENAI_MODEL)
 ```
@@ -462,8 +465,10 @@ npm test
 
 ### Market Data
 - **Source:** Yahoo Finance via `yfinance` (daily refresh); the initial history was seeded from Stooq
-- **Coverage:** 500+ US stocks (S&P 500 + high-liquidity names)
-- **Update Frequency:** Daily price updates (configurable via cron or manual refresh)
+- **Coverage:** 500+ US stocks (S&P 500, Nasdaq-100, and stocks that left an index but still trade)
+- **Update Frequency:** Prices on a schedule (`backend.scripts.refresh_prices`), index members less often (`backend.scripts.refresh_index`), both via cron or by hand
+- **Index lists:** Wikipedia, cross-checked against Slickcharts; an index is left unchanged when the two disagree
+- **Hidden stocks:** Stocks that stopped trading, and new listings with fewer than 61 prices, do not appear in search
 - **Historical Depth:** Up to 5 years (1260 trading days)
 
 ### Privacy

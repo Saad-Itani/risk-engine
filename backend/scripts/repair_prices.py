@@ -41,11 +41,11 @@ RENAMES = {
 }
 
 
-def backup_database(backup_dir: Path) -> Path:
+def backup_database(backup_dir: Path, label: str = "repair") -> Path:
     """Copies the SQLite file with its backup API (safe while the app is running)."""
     source_path = Path(db.engine.url.database)
     backup_dir.mkdir(parents=True, exist_ok=True)
-    target_path = backup_dir / f"{source_path.stem}-before-repair-{dt.datetime.now():%Y%m%d-%H%M%S}.db"
+    target_path = backup_dir / f"{source_path.stem}-before-{label}-{dt.datetime.now():%Y%m%d-%H%M%S}.db"
     if target_path.exists():
         raise SystemExit(f"Backup already exists, not overwriting: {target_path}")
 

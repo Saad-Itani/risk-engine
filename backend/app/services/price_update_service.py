@@ -18,6 +18,8 @@ from backend.app.models import Company, Price
 # Prices are split-adjusted but NOT dividend-adjusted (yfinance auto_adjust=False).
 # A past close therefore only changes when Yahoo rewrites history (split, spin-off).
 
+# A new symbol gets its prices from this date on, like the rest of the database.
+HISTORY_START = dt.date(2021, 1, 11)
 # How far a stored close may differ from Yahoo's close for the same date.
 PRICE_TOLERANCE = 0.005
 # Each refresh re-checks this many calendar days before the last stored one, so a
@@ -104,7 +106,7 @@ def price_rows(symbol: str, df: pd.DataFrame) -> list[Price]:
     ]
 
 
-def _split_not_applied(fresh: pd.DataFrame) -> Optional[dt.date]:
+def split_not_applied(fresh: pd.DataFrame) -> Optional[dt.date]:
     """
     Returns the date of a listed split that the downloaded prices still show as a jump.
     Factors under 1.5 are skipped: they are too close to a possible real daily move.
@@ -134,7 +136,7 @@ def download_problem(stored: dict[dt.date, float], fresh: pd.DataFrame) -> str:
     if max(fresh_dates) < max(stored):
         return "download ends before the stored history does"
 
-    unapplied = _split_not_applied(fresh)
+    unapplied = split_not_applied(fresh)
     if unapplied:
         return f"split of {unapplied} not yet applied by Yahoo"
     return ""
@@ -195,7 +197,7 @@ def update_prices(
     """
     Updates DB prices from the last known date per symbol up to the last finished session.
 
-    - If symbols is None: uses Company.symbol from DB.
+    - If symbols is None: uses every active company in the DB.
     - Downloads from OVERLAP_DAYS before the last stored date and compares those closes
       with the stored ones before adding anything.
     - If any differ, or Yahoo lists a split in the new days, the symbol's whole
@@ -205,7 +207,7 @@ def update_prices(
     end_date = last_complete_day()
 
     if symbols is None:
-        symbols = [c.symbol for c in Company.query.with_entities(Company.symbol).all()]
+        symbols = [s for (s,) in db.session.query(Company.symbol).filter(Company.is_active.is_(True))]
 
     symbols = [str(s).strip().upper() for s in symbols if s and str(s).strip()]
     symbols = sorted(set(symbols))
@@ -237,8 +239,8 @@ def update_prices(
     for idx, sym in enumerate(symbols, start=1):
         last_date = last_map.get(sym)
         if last_date is None:
-            # symbol exists but no prices yet: start far enough back (you can choose)
-            start_date = end_date - dt.timedelta(days=365 * 2)
+            # symbol exists but no prices yet
+            start_date = HISTORY_START
         else:
             start_date = last_date - dt.timedelta(days=OVERLAP_DAYS)
 

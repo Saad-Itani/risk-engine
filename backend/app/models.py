@@ -8,7 +8,10 @@ class Company(db.Model):
     longname = db.Column(db.String(256))
     sector = db.Column(db.String(128))
     industry = db.Column(db.String(128))
-    is_active = db.Column(db.Boolean, default=True)
+    is_active = db.Column(db.Boolean, default=True)  # still trading; False hides it from the app
+    # Current index membership, kept up to date by backend.scripts.refresh_index
+    in_sp500 = db.Column(db.Boolean, nullable=False, default=False, server_default="0")
+    in_nasdaq100 = db.Column(db.Boolean, nullable=False, default=False, server_default="0")
 
 class Price(db.Model):
     __tablename__ = "prices"
