@@ -11,6 +11,7 @@ from typing import Dict, List, Optional, Union
 import numpy as np
 import pandas as pd
 
+from backend.app.services.history_window import HistoryWindow, describe_history
 from backend.app.services.risk_engine import RiskEngine, VaRResult, ESResult, PnlModel
 from backend.app.services.backtesting import RiskBacktester, BacktestSummary
 
@@ -69,6 +70,9 @@ class RiskAnalysisResult:
 
     # Risk facts (replaces diagnosis/violations)
     risk_facts: RiskFacts
+
+    # Price history used for the estimate
+    history: HistoryWindow
 
     # Metadata
     meta: dict
@@ -214,6 +218,7 @@ class RiskAnalyzer:
             var_result=var_result,
             components=components,
             risk_facts=risk_facts,
+            history=describe_history(self.prices, analysis_prices, list(holdings), lookback_days),
             meta={
                 "method": "parametric",
                 "confidence": confidence,

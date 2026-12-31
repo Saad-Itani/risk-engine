@@ -78,6 +78,12 @@ def analyze_risk():
                 "max_pairwise_corr": 0.78,
                 "top_correlated_pairs": [...]
             },
+            "history": {
+                "days_requested": 252,
+                "days_used": 135,
+                "start_date": "2026-06-15",
+                "short_symbols": [{"symbol": "HONA", "first_date": "2026-06-15"}]
+            },
             "backtest": {
                 "metric": "var",
                 "method": "parametric",
@@ -169,6 +175,7 @@ def analyze_risk():
             "portfolio_value": var_result.portfolio_value,
             "components": components_trimmed,
             "risk_facts": asdict(result.risk_facts),
+            "history": asdict(result.history),
             "backtest": backtest_dict,
             "db_as_of": db_as_of,
         }

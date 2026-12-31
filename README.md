@@ -422,6 +422,8 @@ Open [http://localhost:3000](http://localhost:3000) in your browser.
 5. Click **COMPUTE**
 6. View results: portfolio value, risk metrics, position breakdown
 
+On both the **VAR CALC** and **ANALYSIS** tabs, if a recently listed stock has less history than the lookback, a note shows how many days were really used.
+
 ### Running Risk Analysis
 1. Navigate to **RISK ANALYSIS** tab
 2. Configure settings:

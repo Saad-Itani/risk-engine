@@ -12,6 +12,7 @@ import { Slider } from '../ui/slider'
 import { LoadingSpinner } from '../common/LoadingSpinner'
 import { ErrorDisplay } from '../common/ErrorDisplay'
 import { EmptyState } from '../common/EmptyState'
+import { ShortHistoryNote } from '../common/ShortHistoryNote'
 import { RiskAssessmentBadge } from './RiskAssessmentBadge'
 import { RiskFactsDisplay } from './RiskFactsDisplay'
 import { ComponentVaRChart } from './ComponentVaRChart'
@@ -25,7 +26,14 @@ import { LLMRecommendations } from './LLMRecommendations'
  */
 export function RiskAnalysisPanel() {
   const { getHoldingsArray, hasHoldings } = usePortfolioStore()
-  const { mutate: analyzeRisk, data, isPending: isAnalyzing, error, reset } = useRiskAnalysis()
+  const {
+    mutate: analyzeRisk,
+    data,
+    variables: analyzedRequest,
+    isPending: isAnalyzing,
+    error,
+    reset,
+  } = useRiskAnalysis()
   const {
     mutate: fetchLlm,
     data: llmData,
@@ -222,6 +230,12 @@ export function RiskAnalysisPanel() {
       {/* Results */}
       {data && (
         <div className="space-y-3">
+          {/* Shown only when a recently listed stock shortens the window */}
+          <ShortHistoryNote
+            history={data.history}
+            backtestSkipped={Boolean(analyzedRequest?.include_backtest) && !data.backtest}
+          />
+
           {/* Risk Assessment Badge */}
           <RiskAssessmentBadge
             varPct={data.risk_facts.var_pct}

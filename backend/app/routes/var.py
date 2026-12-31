@@ -1,6 +1,9 @@
+from dataclasses import asdict
+
 from flask import Blueprint, request, jsonify
 
 from backend.app.models import Company
+from backend.app.services.history_window import describe_history
 from backend.app.services.price_loader import load_prices_df
 from backend.app.services.risk_engine import RiskEngine
 
@@ -84,6 +87,7 @@ def compute_var():
             "var_log_return": result.var_log_return,
             "var_dollars": result.var_dollars,
             "observations": result.observations,
+            "history": asdict(describe_history(prices_df, prices_df, symbols, lookback_days)),
             "holdings": [{"symbol": s, "shares": shares[s], "weight": weights[s]} for s in symbols],
             "meta": result.meta,
         })

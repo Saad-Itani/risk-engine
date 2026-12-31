@@ -10,6 +10,7 @@ import { LoadingSpinner } from '../common/LoadingSpinner'
 import { ErrorDisplay } from '../common/ErrorDisplay'
 import { EmptyState } from '../common/EmptyState'
 import { MetricCard } from '../common/MetricCard'
+import { ShortHistoryNote } from '../common/ShortHistoryNote'
 import { usePortfolioStore } from '../../store/portfolioStore'
 import { useComputeVaR } from '../../api/hooks/useComputeVaR'
 import { useComputeES } from '../../api/hooks/useComputeES'
@@ -242,7 +243,13 @@ export function RiskMetricsPanel() {
             </GlassCard>
           )}
 
-          {data && <ResultsDisplay data={data} metric={metric} />}
+          {data && (
+            <div className="space-y-3">
+              {/* Shown only when a recently listed stock shortens the window */}
+              <ShortHistoryNote history={data.history} />
+              <ResultsDisplay data={data} metric={metric} />
+            </div>
+          )}
 
           {!data && !error && (
             <GlassCard>

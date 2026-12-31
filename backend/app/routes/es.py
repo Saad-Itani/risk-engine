@@ -1,5 +1,8 @@
+from dataclasses import asdict
+
 from flask import Blueprint, jsonify, request
 
+from backend.app.services.history_window import describe_history
 from backend.app.services.price_loader import load_prices_df
 from backend.app.services.risk_engine import RiskEngine
 
@@ -64,6 +67,7 @@ def compute_es():
             "es_log_return": res.es_log_return,
             "es_dollars": res.es_dollars,
             "observations": res.observations,
+            "history": asdict(describe_history(prices, prices, symbols, lookback_days)),
             "meta": res.meta,
             "holdings": [{"symbol": s, "shares": holdings[s], "weight": weights[s]} for s in symbols],
         }

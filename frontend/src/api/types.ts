@@ -17,6 +17,17 @@ export interface Company {
   industry: string
 }
 
+// How much price history a result really used
+export interface HistoryWindow {
+  days_requested: number
+  days_used: number
+  start_date: string
+  short_symbols: Array<{
+    symbol: string
+    first_date: string
+  }>
+}
+
 // Universe API
 export type SearchUniverseResponse = Company[]
 
@@ -42,6 +53,7 @@ export interface VaRResponse {
   var_log_return: number
   var_dollars: number
   observations: number
+  history?: HistoryWindow
   holdings: Array<{
     symbol: string
     shares: number
@@ -146,6 +158,7 @@ export interface RiskAnalysisResponse {
   portfolio_value: number
   components: ComponentVaR[]
   risk_facts: RiskFacts
+  history?: HistoryWindow
   backtest?: BacktestSummary
   llm_recommendations?: string
   llm_error?: string | null
